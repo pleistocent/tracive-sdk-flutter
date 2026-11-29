@@ -933,15 +933,10 @@ void main() {
       );
     });
 
-    test('U+D7A4 survives the fold, because upstream would decompose it', () {
-      // https://github.com/yshrsmz/unorm-dart/issues/84 — `unorm_dart` 0.3.2
-      // reads U+D7A4 as a Hangul syllable and emits U+1113 U+1161. It is
-      // unassigned: the block ends at U+D7A3. The server's JavaScript fold and
-      // Python's `unicodedata` at UCD 16.0.0 both leave it alone, and a key
-      // that differs from the server's is a miss the caller still pays for.
-      //
-      // Only EMAIL and USERNAME are in scope for NFC, so those are the two that
-      // could ever have carried it.
+    test('U+D7A4 survives the fold', () {
+      // https://github.com/yshrsmz/unorm-dart/issues/84 — `unorm_dart` before
+      // 0.3.4 emits U+1113 U+1161 for the unassigned U+D7A4. The server leaves
+      // it alone, so this fails whenever a version below 0.3.4 is resolved.
       const norm = UnormNormalizer();
       final cp = String.fromCharCode(0xD7A4);
 
@@ -950,8 +945,8 @@ void main() {
       expect(norm.nfc('$cp-budi'), '$cp-budi', reason: 'leading');
       expect(norm.nfc('a${cp}b$cp'), 'a${cp}b$cp', reason: 'twice');
 
-      // Folding still happens on both sides of it. 'e' + U+0301 must compose to
-      // U+00E9 even when the guard has split the string around U+D7A4.
+      // Folding still happens on both sides of it: 'e' + U+0301 composes to
+      // U+00E9.
       expect(norm.nfc('é$cpÅ'), 'é$cpÅ');
 
       // And through the builders that actually apply NFC.

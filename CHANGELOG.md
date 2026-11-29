@@ -8,6 +8,14 @@ until it is frozen at `1.0.0`.
 
 ## [Unreleased]
 
+### Changed
+
+- **`unorm_dart` is now required at `^0.3.4`** (was `^0.3.2`). 0.3.4 fixes the
+  upstream bug that decomposed the unassigned U+D7A4
+  (https://github.com/yshrsmz/unorm-dart/issues/84), so the SDK's own guard for
+  it is gone. Folded keys do not change: the guard already left U+D7A4 alone.
+  Upstream also reports 0.3.3 and later as 952 KB smaller in an AOT build.
+
 ## [0.2.2] - 2026-11-08
 
 The version moved with `tracive_sdk_extended`, which shares it. Nothing in this
@@ -610,13 +618,11 @@ are changes from the snapshot, not from anything anyone could have installed.
   ASCII identifier. One fold happens per check, against a network round trip of
   tens of milliseconds.
 
-  **One known divergence, stated rather than hidden:** `unorm_dart` decomposes
-  U+D7A4, which is unassigned — the Hangul Syllables block ends at U+D7A3 — so
-  a key containing it still folds differently from the server's. It is left
-  uncorrected: no input method produces an unassigned code point, and patching
-  around a third-party bug means re-verifying the patch on every release of that
-  package. Verified against Python 3 `unicodedata` at Unicode 16.0.0: 63 487 of
-  63 488 BMP code points agree, and this is the one that does not.
+  **One upstream bug, guarded:** `unorm_dart` 0.3.2 decomposes U+D7A4, which is
+  unassigned — the Hangul Syllables block ends at U+D7A3. `UnormNormalizer`
+  passes that code point through untouched, so the key still matches the
+  server's. Verified against Python 3 `unicodedata` at Unicode 16.0.0: with the
+  guard, all 63 488 BMP code points agree.
 
 - **A stored grant whose access token is blank now refreshes instead of asking
   the user to authorize again.** `TraciveOAuth.ensureAccessToken()` treated a

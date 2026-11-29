@@ -524,17 +524,15 @@ the Kotlin, Swift and React Native SDKs', which get NFC from their platforms.
 
 `UnormNormalizer` was checked against Python 3's `unicodedata` at Unicode
 16.0.0 — the release the server's JavaScript engine folds against. It agrees on
-63 487 of the 63 488 BMP code points fed in raw, and on all 20 000 randomly
-generated multi-code-point sequences over a deliberately hostile alphabet
-(combining marks, Hangul jamo, Indic and Tamil two-part vowels, Tibetan, Kana
-voicing marks, Hebrew presentation forms, Arabic hamza carriers).
+all 1 112 064 code points outside the surrogate range fed in raw, and on all
+20 000 randomly generated multi-code-point sequences over a deliberately hostile
+alphabet (combining marks, Hangul jamo, Indic and Tamil two-part vowels,
+Tibetan, Kana voicing marks, Hebrew presentation forms, Arabic hamza carriers).
 
-The single divergence is **U+D7A4**: `unorm_dart` treats it as a Hangul
-syllable and decomposes it, but the Hangul Syllables block ends at U+D7A3 and
-U+D7A4 is unassigned, so true NFC leaves it alone. It is left uncorrected
-deliberately — no input method produces an unassigned code point, and owning a
-patch around a third-party bug means re-verifying it on every release of that
-package. Ordinary Hangul is unaffected: the composition direction is correct.
+That holds from `unorm_dart` **0.3.4**, which is the lowest version the SDK
+accepts. Earlier releases decompose the unassigned **U+D7A4** as if it were a
+Hangul syllable, so a key containing it would differ from the server's. Do not
+pin `unorm_dart` below 0.3.4 with `dependency_overrides`.
 
 ### The opt-out, and when it is worth taking
 

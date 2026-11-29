@@ -39,20 +39,13 @@ dependencies:
   # WebView.
   url_launcher: ^6.2.5
 
-  # Unicode NFC for the query grammar. Declared here — rather than left to the
-  # host app — so that every integrator gets a version compatible with the
-  # adapter documented at the top of `lib/src/query/normalizer.dart`, which is
-  # exactly what that file asks for. The SDK ships a dependency-free normalizer
-  # and only uses this one when the host installs the adapter; see
-  # `doc/integration.md`.
+  # Full Unicode NFC for the query grammar (`UnormNormalizer`, the default).
   #
-  # The constraint is `^0.3.2`, not the `^2.0.0` written in that file's comment:
-  # unorm_dart has never published a 2.x. `flutter pub get` with `^2.0.0` fails
-  # outright ("doesn't match any versions"), which would block the whole
-  # package, so the version that exists is the one declared here. The API the
-  # comment asks for — `unorm.nfc(String)` — is what 0.3.x exposes, so the
-  # adapter it documents compiles unchanged. See `doc/integration.md`.
-  unorm_dart: ^0.3.2
+  # The floor is 0.3.4: every earlier release decomposes the unassigned U+D7A4
+  # (https://github.com/yshrsmz/unorm-dart/issues/84), so a key containing it
+  # differs from the server's and the check misses. The SDK no longer guards
+  # against that, so lowering the floor brings the miss back.
+  unorm_dart: ^0.3.4
 
   # Joining the database file name onto the platform's database directory.
   path: ^1.9.0
