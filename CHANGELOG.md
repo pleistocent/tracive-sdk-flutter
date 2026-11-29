@@ -42,6 +42,11 @@ QRIS, Indonesia's national merchant QR, joins the five identifier types.
   **`CheckResult.rightOfReply`** (`RightOfReply`: `text`, `language`), on
   minimal and full answers alike. An unknown `criteria` is kept as sent. Both
   are cached, and a row cached by an earlier version decodes with both `null`.
+- **A cached QRIS result expires after 24 hours at most**, whatever its tier,
+  so a report withdrawn after an appeal or a new reply from the owner reaches
+  the app within a day. The new `CachePolicy.qrisMaxTtl` can shorten that,
+  never lengthen it; `CachePolicy.ttlFor(query, tier)` gives the capped
+  lifetime, and `expiryFor` and `isFresh` take an optional `query:` to apply it.
 
 ### Changed
 

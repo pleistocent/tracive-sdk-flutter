@@ -365,7 +365,7 @@ class DefaultCheckCache implements CheckCache {
         await _store.delete(key);
         return null;
       }
-      if (!policy.isFresh(result, _now)) {
+      if (!policy.isFresh(result, _now, query: query)) {
         await _store.delete(key); // lazy expiry
         return null;
       }
@@ -384,7 +384,7 @@ class DefaultCheckCache implements CheckCache {
     final key = cacheKeyFor(query);
     try {
       await _ensureOpen();
-      final ttl = policy.defaultTtlFor(result.riskTier);
+      final ttl = policy.ttlFor(query, result.riskTier);
       if (ttl <= Duration.zero) {
         // The host does not cache this tier. Anything already stored is now
         // superseded, so it goes rather than being left to be served.
@@ -401,7 +401,7 @@ class DefaultCheckCache implements CheckCache {
           payload: jsonEncode(cacheable.toJson()),
           riskTier: cacheable.riskTier.wireValue,
           fetchedAt: cacheable.fetchedAt.toUtc(),
-          expiresAt: policy.expiryFor(cacheable),
+          expiresAt: policy.expiryFor(cacheable, query: query),
           storedAt: _now,
         ),
       );

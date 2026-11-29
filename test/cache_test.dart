@@ -151,6 +151,69 @@ void main() {
     });
   });
 
+  group('a QRIS result lasts 24 hours at most', () {
+    final qrisByNmid = TraciveQuery.qrisNmid('ID1020000000033');
+    final qrisByPan = TraciveQuery.qrisPan('936000140000000033');
+
+    Future<void> expectLifetime(
+      TraciveQuery query,
+      RiskTier tier,
+      Duration ttl, {
+      CachePolicy policy = CachePolicy.defaultPolicy,
+    }) async {
+      final clock = _MutableClock(DateTime.utc(2026, 7, 31, 9));
+      final cache = CheckCache.inMemory(clock: clock.call, policy: policy);
+      await cache.write(query, _result(tier: tier, fetchedAt: clock.now));
+
+      clock.advance(ttl - const Duration(seconds: 1));
+      expect(await cache.read(query), isNotNull,
+          reason: '$tier must still be live 1 s before $ttl');
+      clock.advance(const Duration(seconds: 1));
+      expect(await cache.read(query), isNull,
+          reason: '$tier must be stale once $ttl has passed');
+    }
+
+    for (final tier in [RiskTier.high, RiskTier.elevated]) {
+      test('${tier.wireValue} by NMID and by PAN expires after 24 h', () async {
+        await expectLifetime(qrisByNmid, tier, const Duration(hours: 24));
+        await expectLifetime(qrisByPan, tier, const Duration(hours: 24));
+      });
+    }
+
+    test('a HIGH phone result still lasts 30 days beside it', () async {
+      final clock = _MutableClock(DateTime.utc(2026, 7, 31, 9));
+      final store = MemoryCheckCacheStore();
+      final cache = DefaultCheckCache(store: store, clock: clock.call);
+      await cache.write(
+        qrisByNmid,
+        _result(tier: RiskTier.high, fetchedAt: clock.now),
+      );
+      await cache.write(
+        phone,
+        _result(tier: RiskTier.high, fetchedAt: clock.now),
+      );
+
+      clock.advance(const Duration(hours: 24));
+      expect(await cache.prune(), 1, reason: 'the QRIS row is past its expiry');
+      expect(await cache.read(qrisByNmid), isNull);
+      expect(await cache.read(phone), isNotNull);
+
+      clock.advance(const Duration(days: 30) - const Duration(hours: 24));
+      expect(await cache.read(phone), isNull);
+    });
+
+    test('a shorter tier keeps its own TTL', () async {
+      await expectLifetime(qrisByNmid, RiskTier.none, const Duration(hours: 1));
+    });
+
+    test('a host can shorten the cap but not lengthen it', () async {
+      await expectLifetime(qrisByNmid, RiskTier.high, const Duration(hours: 6),
+          policy: const CachePolicy(qrisMaxTtl: Duration(hours: 6)));
+      await expectLifetime(qrisByNmid, RiskTier.high, const Duration(hours: 24),
+          policy: const CachePolicy(qrisMaxTtl: Duration(hours: 48)));
+    });
+  });
+
   group('the tier ladder is the only TTL policy', () {
     test('a shorter configured tier TTL is obeyed', () async {
       final clock = _MutableClock(DateTime.utc(2026, 7, 31, 9));

@@ -246,6 +246,10 @@ final result = await client.checkScammer(query);
   hold or refuse a payment automatically because of it.
 - **Show `result.rightOfReply` below the warning, verbatim**, when the merchant
   has answered the reports. Do not translate it.
+- **A cached QRIS result lasts 24 hours at most**, whatever its tier, so a
+  report withdrawn after an appeal or a new reply from the owner reaches your
+  app within a day. `CachePolicy.qrisMaxTtl` can shorten that, never lengthen
+  it.
 - `TraciveQuery.qris` refuses a QR that is not intact (`qris_crc_mismatch`) or
   whose business is medium or large (`qris_not_indexed`; only micro and small
   businesses are indexed) before any request, so neither is billed.
