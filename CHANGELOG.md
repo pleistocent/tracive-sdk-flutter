@@ -30,9 +30,10 @@ QRIS, Indonesia's national merchant QR, joins the five identifier types.
 - **`TraciveQuery.qris(payload)`, `TraciveQuery.qrisNmid(nmid)` and
   `TraciveQuery.qrisPan(pan)`**, and `QueryType.qris`. The payload is the text
   a QR decoder returns; it is keyed by the merchant's NMID (`QRIS_ID…`), so
-  every QR of one merchant shares one key. **Only for an organisation whose
-  agreement with Tracive covers QRIS**; any other gets
-  `TraciveUnsupportedInputTypeException`, as for any type it may not check.
+  every QR of one merchant shares one key. **In production, only for an
+  organisation whose agreement with Tracive covers QRIS**; any other gets
+  `TraciveUnsupportedInputTypeException`, as for any type it may not check. In
+  the sandbox every organisation can try it.
 - Six rejection reasons, thrown before any request: `not_a_qris`,
   `qris_crc_mismatch` (the QR was edited or misread), `qris_no_nmid`,
   `qris_not_indexed` (a medium or large business: only micro and small ones

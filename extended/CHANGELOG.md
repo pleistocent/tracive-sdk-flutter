@@ -4,7 +4,8 @@ The version moves with `tracive_sdk` 0.3.0, which adds QRIS.
 
 - Tracive's form shows a QRIS identifier as `QRIS · <NMID>`.
 - A QRIS is reported by its NMID (`TraciveQuery.qris` or `TraciveQuery.qrisNmid`), up to three per
-  report, never by its PAN, and only for an organisation whose agreement covers QRIS.
+  report, never by its PAN: in production only for an organisation whose agreement covers QRIS,
+  in the sandbox for every organisation.
 
 ## 0.2.2
 

@@ -88,8 +88,8 @@ class TraciveExampleApp extends StatelessWidget {
 enum _InputKind { phone, qris }
 
 /// The sandbox's QRIS test accounts: the QR of its HIGH entry, and the NMID of
-/// the entry that carries a right of reply. They answer in sandbox only, and
-/// only for an organisation whose agreement covers QRIS.
+/// the entry that carries a right of reply. They answer in sandbox only, where
+/// every organisation may check QRIS.
 const String _sandboxQrisPayload =
     '00020101021126550011ID.DANA.WWW01189360999900000101000207SBX00010303UMI'
     '51440014ID.CO.QRIS.WWW0215ID99000000001010303UMI5204581253033605802ID'

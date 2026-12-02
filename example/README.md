@@ -106,8 +106,9 @@ The **QRIS** input takes a payload (the text a QR decoder returns), an NMID or
 a PAN. Its two chips fill in the sandbox's own test QRIS: **Sandbox QR (HIGH)**
 is the QR of the HIGH entry, and **Sandbox NMID with reply** is the CAUTION
 entry whose merchant has answered the reports. They answer only in the
-`sandbox` flavor, and only for an organisation whose agreement covers QRIS;
-any other gets `TraciveUnsupportedInputTypeException`.
+`sandbox` flavor, where every organisation may check QRIS. In production QRIS
+needs an agreement that covers it; without one the check throws
+`TraciveUnsupportedInputTypeException`.
 
 ## Report a scammer (any flavor)
 

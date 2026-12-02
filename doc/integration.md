@@ -153,9 +153,10 @@ shares one key; `qrisNmid` takes the NMID printed under the QR (`ID` and 13
 digits); `qrisPan` takes the merchant PAN (18 digits, or the 19 a receipt
 prints).
 
-- **Only for an organisation whose agreement covers QRIS.** For any other, the
-  server answers 400 `unsupported_input_type`, which this SDK throws as
-  `TraciveUnsupportedInputTypeException`, exactly as before.
+- **In production, only for an organisation whose agreement covers QRIS.** For
+  any other, the server answers 400 `unsupported_input_type`, which this SDK
+  throws as `TraciveUnsupportedInputTypeException`, exactly as before. In the
+  sandbox every organisation can try it.
 - **Show the result as a warning before the user pays. Never block or hold a
   payment automatically because of it.** The `disclaimer` of a QRIS check says
   the same.

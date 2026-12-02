@@ -240,8 +240,10 @@ final query = TraciveQuery.qris(scannedText);            // the QR decoder's tex
 final result = await client.checkScammer(query);
 ```
 
-- **Only for an organisation whose agreement with Tracive covers QRIS.** Any
-  other gets `TraciveUnsupportedInputTypeException` (`unsupported_input_type`).
+- **In production, only for an organisation whose agreement with Tracive
+  covers QRIS.** Any other gets `TraciveUnsupportedInputTypeException`
+  (`unsupported_input_type`). In the sandbox every organisation can try it on
+  the test accounts.
 - **A warning, never a block.** Show the result before the user pays; never
   hold or refuse a payment automatically because of it.
 - **Show `result.rightOfReply` below the warning, verbatim**, when the merchant

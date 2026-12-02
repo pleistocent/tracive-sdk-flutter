@@ -382,8 +382,8 @@ final class TraciveInvalidRequestException extends TraciveException {
 /// 400 `unsupported_input_type` — the server does not index this input type,
 /// or does not index it for you.
 ///
-/// A QRIS check gets this when your organisation's agreement with Tracive does
-/// not cover QRIS. Otherwise the likely cause is a key this SDK cannot build
+/// A QRIS check in production gets this when your organisation's agreement
+/// with Tracive does not cover QRIS. Otherwise the likely cause is a key this SDK cannot build
 /// (there is deliberately no `domain()` builder; see [TraciveQueryException]).
 final class TraciveUnsupportedInputTypeException extends TraciveException {
   /// Creates the exception from a decoded error envelope: [message],

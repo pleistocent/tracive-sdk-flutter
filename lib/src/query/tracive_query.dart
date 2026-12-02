@@ -343,8 +343,9 @@ class TraciveQuery {
   /// and UKE, so the check could only be a billed miss). A dynamic QR is
   /// accepted; its merchant may be indexed from its static QR.
   ///
-  /// Only for an organisation whose agreement covers QRIS. Any other gets
-  /// `TraciveUnsupportedInputTypeException` from the server.
+  /// In production only for an organisation whose agreement covers QRIS; any
+  /// other gets `TraciveUnsupportedInputTypeException` from the server. In the
+  /// sandbox every organisation can try it.
   factory TraciveQuery.qris(String payload) =>
       _build(QueryType.qris, 'QRIS_${nmidOfPayload(payload)}');
 
