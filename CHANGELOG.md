@@ -8,7 +8,7 @@ until it is frozen at `1.0.0`.
 
 ## [Unreleased]
 
-## [0.3.0]
+## [0.3.0] - 2026-12-02
 
 QRIS, Indonesia's national merchant QR, joins the five identifier types.
 
@@ -1059,7 +1059,8 @@ implementation until the API ships.
   was a 404 for a user without the Tracive app. Resolved in 0.1.0, where
   the confirmed link becomes the default.
 
-[Unreleased]: https://github.com/pleistocent/tracive-sdk-flutter/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/pleistocent/tracive-sdk-flutter/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/pleistocent/tracive-sdk-flutter/releases/tag/v0.3.0
 [0.3.0]: https://github.com/pleistocent/tracive-sdk-flutter/releases/tag/v0.3.0
 [0.2.2]: https://github.com/pleistocent/tracive-sdk-flutter/releases/tag/v0.2.2
 [0.2.1]: https://github.com/pleistocent/tracive-sdk-flutter/releases/tag/v0.2.1
