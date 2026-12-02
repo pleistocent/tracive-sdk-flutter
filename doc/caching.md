@@ -120,10 +120,18 @@ Three properties of the implementation are worth knowing:
   keeps a device that checks the same handful of numbers from accumulating dead
   rows between prune passes.
 
+### A QRIS result lasts 24 hours at most
+
+Whatever its tier, a QRIS result expires after `qrisMaxTtl`, 24 hours by
+default, so a report withdrawn after the merchant's appeal or a new reply from
+the owner reaches the app within a day. You may lower it
+(`CachePolicy(qrisMaxTtl: Duration(hours: 6))`); a value above 24 hours counts
+as 24 hours. A tier that is already shorter, such as `NONE`, keeps its own TTL.
+
 ### The tier ladder is the whole policy
 
-`policy.defaultTtlFor(tier)` is the lifetime, and nothing in a response can
-change it. The backend used to be able to send a `cacheTtlSeconds` that replaced
+`policy.ttlFor(query, tier)` is the lifetime: `defaultTtlFor(tier)`, capped as
+above for a QRIS. Nothing in a response can change it. The backend used to be able to send a `cacheTtlSeconds` that replaced
 the tier default; that duplicated the ladder above on the server, so it is gone.
 A `cacheTtlSeconds` still arriving from a proxy is an unknown JSON key and is
 ignored, not an error.
@@ -147,7 +155,13 @@ the rest of its old lifetime.
 | `checkId` | nothing was checked on a hit, so there is no id |
 
 `disclaimer` and `tags` are **kept**, and they do vary with `locale` — so the
-table above is not the whole rule.
+table above is not the whole rule. `qris` and `rightOfReply` are kept as well;
+neither is ever translated. A row stored before they existed decodes with both
+`null`.
+
+A QRIS checked by PAN and the same QRIS checked by NMID are **two entries**. The
+server maps a PAN to its NMID after the charge, so the SDK cannot, and the cache
+key is derived from the key that was sent.
 
 The cache key is the **query alone**; it mentions neither `detail` nor `locale`.
 That is sound only because of a second rule, enforced in `TraciveClient`:
@@ -229,7 +243,7 @@ your UI knows that transfer spent nothing.
 | | `write` / `read` | `writeTransactionCheck` / `readTransactionCheck` |
 |---|---|---|
 | Keyed on | the identifier | your transaction id, hashed, under a `txn:` prefix |
-| Lifetime | tier TTL, 1 hour to 30 days | `transactionCheckRetention`, 90 days by default |
+| Lifetime | tier TTL, 1 hour to 30 days (24 hours at most for a QRIS) | `transactionCheckRetention`, 90 days by default |
 | Overwritten by a later check | yes | no |
 | `origin` on read | restamped `Origin.cache` | kept as recorded |
 | `checkId`, `billing` | dropped | kept — this record *is* that one call |

@@ -1,6 +1,7 @@
 // Copyright 2026 PT Pleistocent Teknologi Nusantara.
 // Licensed under the Apache License, Version 2.0.
 
+import '../query/tracive_query.dart';
 import 'check_result.dart';
 import 'risk_tier.dart';
 
@@ -22,7 +23,10 @@ class CachePolicy {
     this.noneTtl = const Duration(hours: 1),
     this.maxEntries = 5000,
     this.transactionCheckRetention = const Duration(days: 90),
+    this.qrisMaxTtl = _qrisTtlLimit,
   });
+
+  static const Duration _qrisTtlLimit = Duration(hours: 24);
 
   /// The contract defaults.
   static const CachePolicy defaultPolicy = CachePolicy();
@@ -65,8 +69,17 @@ class CachePolicy {
   ///
   final Duration transactionCheckRetention;
 
-  /// How long a result of [tier] stays usable — the whole of the cache's
-  /// lifetime policy.
+  /// The longest a QRIS result is kept, whatever its tier. Anything above 24
+  /// hours counts as 24 hours: a host may shorten this, never lengthen it.
+  ///
+  /// Tracive's partner terms keep a QRIS result on a device for at most a day,
+  /// so that a report withdrawn after the merchant's appeal, or a new reply
+  /// from the owner, reaches the app within that day. Without the cap a `HIGH`
+  /// QRIS would be served for [highTtl], thirty days by default.
+  final Duration qrisMaxTtl;
+
+  /// How long a result of [tier] stays usable. A QRIS result is capped
+  /// further: the cache uses [ttlFor], which takes the query.
   ///
   /// There is no per-response override. The backend used to be able to send a
   /// `cacheTtlSeconds` that replaced this, which duplicated the ladder below on
@@ -79,19 +92,35 @@ class CachePolicy {
         RiskTier.none => noneTtl,
       };
 
-  /// When [result] stops being usable, given when it was fetched.
-  DateTime expiryFor(CheckResult result) =>
-      result.fetchedAt.toUtc().add(defaultTtlFor(result.riskTier));
+  /// How long the result of checking [query] stays usable: [defaultTtlFor] of
+  /// its tier, and for a QRIS no more than [qrisMaxTtl] or 24 hours, whichever
+  /// is shorter.
+  Duration ttlFor(TraciveQuery query, RiskTier tier) {
+    final tierTtl = defaultTtlFor(tier);
+    if (!query.searchQueryIndex.startsWith('QRIS_')) return tierTtl;
+    final cap = qrisMaxTtl < _qrisTtlLimit ? qrisMaxTtl : _qrisTtlLimit;
+    return cap < tierTtl ? cap : tierTtl;
+  }
 
-  /// Whether [result] is still usable at [now] (UTC).
+  /// When [result] stops being usable, given when it was fetched. Pass the
+  /// [query] it answered, or a QRIS result is not capped.
+  DateTime expiryFor(CheckResult result, {TraciveQuery? query}) =>
+      result.fetchedAt.toUtc().add(_ttlOf(result, query));
+
+  /// Whether [result] is still usable at [now] (UTC). Pass the [query] it
+  /// answered, or a QRIS result is not capped.
   ///
   /// A zero TTL is always stale, including at the exact instant of the fetch —
   /// that is what "do not cache this tier" has to mean.
-  bool isFresh(CheckResult result, DateTime now) {
+  bool isFresh(CheckResult result, DateTime now, {TraciveQuery? query}) {
     if (!enabled) return false;
-    if (defaultTtlFor(result.riskTier) <= Duration.zero) return false;
-    return now.toUtc().isBefore(expiryFor(result));
+    if (_ttlOf(result, query) <= Duration.zero) return false;
+    return now.toUtc().isBefore(expiryFor(result, query: query));
   }
+
+  Duration _ttlOf(CheckResult result, TraciveQuery? query) => query == null
+      ? defaultTtlFor(result.riskTier)
+      : ttlFor(query, result.riskTier);
 
   /// Copy with replacements.
   CachePolicy copyWith({
@@ -102,6 +131,7 @@ class CachePolicy {
     Duration? noneTtl,
     int? maxEntries,
     Duration? transactionCheckRetention,
+    Duration? qrisMaxTtl,
   }) =>
       CachePolicy(
         enabled: enabled ?? this.enabled,
@@ -112,6 +142,7 @@ class CachePolicy {
         maxEntries: maxEntries ?? this.maxEntries,
         transactionCheckRetention:
             transactionCheckRetention ?? this.transactionCheckRetention,
+        qrisMaxTtl: qrisMaxTtl ?? this.qrisMaxTtl,
       );
 
   @override
@@ -124,7 +155,8 @@ class CachePolicy {
           other.cautionTtl == cautionTtl &&
           other.noneTtl == noneTtl &&
           other.maxEntries == maxEntries &&
-          other.transactionCheckRetention == transactionCheckRetention;
+          other.transactionCheckRetention == transactionCheckRetention &&
+          other.qrisMaxTtl == qrisMaxTtl;
 
   @override
   int get hashCode => Object.hash(
@@ -135,11 +167,13 @@ class CachePolicy {
         noneTtl,
         maxEntries,
         transactionCheckRetention,
+        qrisMaxTtl,
       );
 
   @override
   String toString() => 'CachePolicy(enabled: $enabled, high: $highTtl, '
       'elevated: $elevatedTtl, caution: $cautionTtl, none: $noneTtl, '
       'maxEntries: $maxEntries, '
-      'transactionCheckRetention: $transactionCheckRetention)';
+      'transactionCheckRetention: $transactionCheckRetention, '
+      'qrisMaxTtl: $qrisMaxTtl)';
 }

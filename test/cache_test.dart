@@ -151,6 +151,69 @@ void main() {
     });
   });
 
+  group('a QRIS result lasts 24 hours at most', () {
+    final qrisByNmid = TraciveQuery.qrisNmid('ID1020000000033');
+    final qrisByPan = TraciveQuery.qrisPan('936000140000000033');
+
+    Future<void> expectLifetime(
+      TraciveQuery query,
+      RiskTier tier,
+      Duration ttl, {
+      CachePolicy policy = CachePolicy.defaultPolicy,
+    }) async {
+      final clock = _MutableClock(DateTime.utc(2026, 7, 31, 9));
+      final cache = CheckCache.inMemory(clock: clock.call, policy: policy);
+      await cache.write(query, _result(tier: tier, fetchedAt: clock.now));
+
+      clock.advance(ttl - const Duration(seconds: 1));
+      expect(await cache.read(query), isNotNull,
+          reason: '$tier must still be live 1 s before $ttl');
+      clock.advance(const Duration(seconds: 1));
+      expect(await cache.read(query), isNull,
+          reason: '$tier must be stale once $ttl has passed');
+    }
+
+    for (final tier in [RiskTier.high, RiskTier.elevated]) {
+      test('${tier.wireValue} by NMID and by PAN expires after 24 h', () async {
+        await expectLifetime(qrisByNmid, tier, const Duration(hours: 24));
+        await expectLifetime(qrisByPan, tier, const Duration(hours: 24));
+      });
+    }
+
+    test('a HIGH phone result still lasts 30 days beside it', () async {
+      final clock = _MutableClock(DateTime.utc(2026, 7, 31, 9));
+      final store = MemoryCheckCacheStore();
+      final cache = DefaultCheckCache(store: store, clock: clock.call);
+      await cache.write(
+        qrisByNmid,
+        _result(tier: RiskTier.high, fetchedAt: clock.now),
+      );
+      await cache.write(
+        phone,
+        _result(tier: RiskTier.high, fetchedAt: clock.now),
+      );
+
+      clock.advance(const Duration(hours: 24));
+      expect(await cache.prune(), 1, reason: 'the QRIS row is past its expiry');
+      expect(await cache.read(qrisByNmid), isNull);
+      expect(await cache.read(phone), isNotNull);
+
+      clock.advance(const Duration(days: 30) - const Duration(hours: 24));
+      expect(await cache.read(phone), isNull);
+    });
+
+    test('a shorter tier keeps its own TTL', () async {
+      await expectLifetime(qrisByNmid, RiskTier.none, const Duration(hours: 1));
+    });
+
+    test('a host can shorten the cap but not lengthen it', () async {
+      await expectLifetime(qrisByNmid, RiskTier.high, const Duration(hours: 6),
+          policy: const CachePolicy(qrisMaxTtl: Duration(hours: 6)));
+      await expectLifetime(qrisByNmid, RiskTier.high, const Duration(hours: 24),
+          policy: const CachePolicy(qrisMaxTtl: Duration(hours: 48)));
+    });
+  });
+
   group('the tier ladder is the only TTL policy', () {
     test('a shorter configured tier TTL is obeyed', () async {
       final clock = _MutableClock(DateTime.utc(2026, 7, 31, 9));
@@ -285,6 +348,82 @@ void main() {
       expect(payload, isNot(contains('Promised 30% monthly returns')));
       expect(payload, isNot(contains('chk_abc123')));
       expect(payload, isNot(contains('unitsCharged')));
+    });
+  });
+
+  group('QRIS', () {
+    final nmid = TraciveQuery.qrisNmid('ID1020000000033');
+    final pan = TraciveQuery.qrisPan('936009143100000003');
+    final hit = _result(
+      tier: RiskTier.caution,
+      fetchedAt: DateTime.utc(2026, 7, 31, 9),
+    ).copyWith(
+      qris: const QrisDetails(
+        merchantName: 'TOKO CONTOH',
+        city: 'JAKARTA',
+        criteria: QrisCriteria.umi,
+        acquirer: 'ID.DANA.WWW',
+      ),
+      rightOfReply: const RightOfReply(
+        text: 'Kami pemilik usaha ini.',
+        language: 'id',
+      ),
+    );
+
+    test('a hit keeps its merchant and its right of reply', () async {
+      final cache = DefaultCheckCache(
+        store: MemoryCheckCacheStore(),
+        clock: () => DateTime.utc(2026, 7, 31, 10),
+      );
+      await cache.write(nmid, hit);
+
+      final stored = (await cache.read(nmid))!;
+      expect(stored.qris, hit.qris);
+      expect(stored.rightOfReply, hit.rightOfReply);
+    });
+
+    test('a row stored before either field existed still decodes', () async {
+      final store = MemoryCheckCacheStore();
+      final cache = DefaultCheckCache(
+        store: store,
+        clock: () => DateTime.utc(2026, 7, 31, 10),
+      );
+      final older = _result(
+        tier: RiskTier.caution,
+        fetchedAt: DateTime.utc(2026, 7, 31, 9),
+      ).cacheable();
+      final payload = older.toJson();
+      expect(payload.keys, isNot(contains('qris')));
+      expect(payload.keys, isNot(contains('rightOfReply')));
+      await store.write(
+        StoredCheck(
+          cacheKey: cacheKeyFor(nmid),
+          payload: jsonEncode(payload),
+          riskTier: 'CAUTION',
+          fetchedAt: DateTime.utc(2026, 7, 31, 9),
+          expiresAt: DateTime.utc(2099),
+          storedAt: DateTime.utc(2026, 7, 31, 9),
+        ),
+      );
+
+      final stored = (await cache.read(nmid))!;
+      expect(stored.riskTier, RiskTier.caution);
+      expect(stored.qris, isNull);
+      expect(stored.rightOfReply, isNull);
+    });
+
+    test('a PAN and an NMID are two entries, even for one merchant', () async {
+      // The server maps a PAN to its NMID after the charge; the SDK cannot, so
+      // an answer cached under one key is never served for the other.
+      final cache = DefaultCheckCache(
+        store: MemoryCheckCacheStore(),
+        clock: () => DateTime.utc(2026, 7, 31, 10),
+      );
+      await cache.write(pan, hit);
+
+      expect(cacheKeyFor(pan), isNot(cacheKeyFor(nmid)));
+      expect(await cache.read(pan), isNotNull);
+      expect(await cache.read(nmid), isNull);
     });
   });
 
