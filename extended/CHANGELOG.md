@@ -1,4 +1,4 @@
-## Unreleased
+## 0.4.0
 
 - **Breaking:** `ReportErrorCode` has a new value, `reporterBlocked`. A `switch` over it that lists
   every value needs it or a default branch.
