@@ -413,6 +413,26 @@ void main() {
       expect(await reports.submit(draft), isA<ReportNeedsConsent>());
     });
 
+    test('a blocked reporter fails with its own code', () async {
+      final reports = reportsWith((_) async => 'token');
+      final draft = draftWith(<PreparedEvidence>[
+        await reports.prepare(_bytes, mimeType: 'image/png'),
+      ]);
+      native.answers['submit'] = (_) => throw PlatformException(
+            code: 'REPORTER_BLOCKED',
+            message: 'reporter_blocked',
+            details: <String, Object?>{'httpStatus': 403},
+          );
+
+      expect(
+        await reports.submit(draft),
+        isA<ReportFailed>()
+            .having(
+                (r) => r.error.code, 'code', ReportErrorCode.reporterBlocked)
+            .having((r) => r.error.httpStatus, 'httpStatus', 403),
+      );
+    });
+
     test('progress reaches the caller for its own draft only', () async {
       final reports = reportsWith((_) async => 'token');
       final draft = draftWith(<PreparedEvidence>[

@@ -10,6 +10,10 @@ enum ReportErrorCode {
   /// The user must verify their email in Tracive.
   emailNotVerified('EMAIL_NOT_VERIFIED'),
 
+  /// The user's Tracive account cannot send reports for now. Tracive gives no
+  /// reason or end date here; the user finds them in the Tracive app.
+  reporterBlocked('REPORTER_BLOCKED'),
+
   /// Unknown, not sent through this app for this user, or older than 30 days.
   reportNotFound('REPORT_NOT_FOUND'),
 
