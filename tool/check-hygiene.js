@@ -90,6 +90,8 @@ const ALLOWED_PLEISTOCENT_PATTERNS = [
   // The Maven Central artifact tracive_sdk_extended's Android side depends on. Exact, so the group
   // with any other artifact still fails.
   /com\.pleistocent:tracive-sdk-extended-ui(?![A-Za-z0-9._-])/g,
+  // The same artifact as a repository path, which tool/check-release.sh looks up.
+  /repo1\.maven\.org\/maven2\/com\/pleistocent\/tracive-sdk-extended-ui(?![A-Za-z0-9._-])/g,
   // Where tracive_sdk_extended fetches the XCFramework from at pod install.
   /github\.com\/pleistocent\/tracive-sdk-swift\/releases\/download(?![A-Za-z0-9._-])/g,
   /github\.com\/pleistocent\/tracive-sdk-flutter(\.git)?(?![A-Za-z0-9._-])/g,

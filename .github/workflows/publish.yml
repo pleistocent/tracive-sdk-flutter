@@ -1,0 +1,180 @@
+name: Publish
+
+# ---------------------------------------------------------------------------------------------
+# On a `vX.Y.Z` tag: publishes tracive_sdk, then tracive_sdk_extended, then creates the GitHub
+# release. doc/RELEASING.md has the whole procedure.
+#
+# Does nothing until the repository variable PUB_AUTOMATED_PUBLISHING is `true`. Before that a
+# release is published by hand, and the tag push must not race it. Set the variable only after
+# automated publishing is enabled on pub.dev for BOTH packages.
+#
+# Safe to run again: whatever pub.dev or GitHub already has is skipped.
+# ---------------------------------------------------------------------------------------------
+
+on:
+  push:
+    tags:
+      # Has to match the tag pattern configured on pub.dev for both packages: `v{{version}}`.
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Repeats release.yml's checks, because a tag can also be pushed directly, with only write access
+  # and without release.yml ever having run.
+  guard:
+    name: Guard
+    if: ${{ vars.PUB_AUTOMATED_PUBLISHING == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      base_published: ${{ steps.base.outputs.published }}
+    steps:
+      - name: Only a maintainer may publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.triggering_actor }}
+          REPO: ${{ github.repository }}
+        run: |
+          role="$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq '.role_name')"
+          case "$role" in
+            admin|maintain)
+              echo "$ACTOR is '$role' on $REPO"
+              ;;
+            *)
+              echo "::error::$ACTOR is '$role' on $REPO — publishing is limited to admin and maintain"
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - name: The tag, both packages and the native artifacts agree
+        id: version
+        run: |
+          VERSION="${GITHUB_REF#refs/tags/v}"
+          tool/check-release.sh "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Is tracive_sdk out already?
+        id: base
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          rc=0
+          tool/pub-has.sh tracive_sdk "$VERSION" || rc=$?
+          case "$rc" in
+            0) echo "published=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "published=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
+  # dart-lang's own reusable workflow, which pub.dev's documentation recommends. It installs its own
+  # Flutter rather than the version ci.yml pins; publishing packs sources, it compiles nothing.
+  publish:
+    name: tracive_sdk
+    needs: guard
+    if: ${{ needs.guard.outputs.base_published == 'false' }}
+    permissions:
+      # Mints the OIDC token pub.dev checks. No pub.dev credential is stored, and none should be.
+      id-token: write
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
+
+  # Not the reusable workflow: it has no way to set GIT_CEILING_DIRECTORIES or to wait for
+  # tracive_sdk. This is the custom job pub.dev's documentation describes instead.
+  publish-extended:
+    name: tracive_sdk_extended
+    needs: [guard, publish]
+    # `publish` is skipped when tracive_sdk was out already, and a skipped need would skip this too.
+    if: ${{ !cancelled() && needs.guard.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.publish.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Is tracive_sdk_extended out already?
+        id: extended
+        run: |
+          rc=0
+          tool/pub-has.sh tracive_sdk_extended "$VERSION" || rc=$?
+          case "$rc" in
+            0) echo "published=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "published=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Wait for pub.dev to serve tracive_sdk
+        if: ${{ steps.extended.outputs.published == 'false' }}
+        run: tool/pub-has.sh tracive_sdk "$VERSION" 900
+
+      - uses: subosito/flutter-action@v2
+        if: ${{ steps.extended.outputs.published == 'false' }}
+        with:
+          # The version ci.yml pins.
+          flutter-version: 3.29.3
+          channel: stable
+          cache: true
+
+      - name: Resolve against the published tracive_sdk
+        if: ${{ steps.extended.outputs.published == 'false' }}
+        working-directory: extended
+        run: flutter pub get
+
+      # Gives pub the OIDC token. Last before the upload, because the token expires within minutes.
+      - uses: dart-lang/setup-dart@v1
+        if: ${{ steps.extended.outputs.published == 'false' }}
+
+      # The root .pubignore hides extended/ from tracive_sdk's archive, and pub reads it from the git
+      # root down, so without the ceiling it hides this pubspec as well.
+      - name: Publish
+        if: ${{ steps.extended.outputs.published == 'false' }}
+        working-directory: extended
+        run: GIT_CEILING_DIRECTORIES="$GITHUB_WORKSPACE" flutter pub publish --force
+
+  github-release:
+    name: GitHub release
+    needs: [guard, publish-extended]
+    # Explicit for the same reason: a skipped `publish` further up would skip this job.
+    if: ${{ !cancelled() && needs.publish-extended.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for pub.dev to serve both
+        run: |
+          tool/pub-has.sh tracive_sdk "$VERSION" 900
+          tool/pub-has.sh tracive_sdk_extended "$VERSION" 900
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "The GitHub release v$VERSION exists already"
+          else
+            tool/check-release.sh "$VERSION" "$RUNNER_TEMP/notes.md"
+            gh release create "v$VERSION" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+          fi
+          {
+            echo "### Released $VERSION"
+            echo ""
+            echo "- [tracive_sdk](https://pub.dev/packages/tracive_sdk/versions/$VERSION)"
+            echo "- [tracive_sdk_extended](https://pub.dev/packages/tracive_sdk_extended/versions/$VERSION)"
+            echo "- [GitHub release](https://github.com/pleistocent/tracive-sdk-flutter/releases/tag/v$VERSION)"
+          } >> "$GITHUB_STEP_SUMMARY"

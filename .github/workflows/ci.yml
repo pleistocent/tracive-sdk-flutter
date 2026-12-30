@@ -14,8 +14,8 @@ name: CI
 # ---------------------------------------------------------------------------------------------
 # CI IS OFF — re-enable when there is budget for it.
 #
-# This repository is private, so Actions minutes are metered. Nothing below has been deleted;
-# only the triggers changed. To turn automatic runs back on, restore:
+# Automatic runs are off to save Actions minutes. Nothing below has been deleted; only the
+# triggers changed. To turn automatic runs back on, restore:
 #
 #   on:
 #     pull_request:
@@ -29,6 +29,10 @@ name: CI
 on:
   # Manual only, so a run costs something only when someone asks for it. See the note above.
   workflow_dispatch:
+
+  # release.yml runs these same gates before a release. With automatic CI off, a release is
+  # otherwise cut from code nothing has checked.
+  workflow_call:
 
 # A new push to a PR makes the previous run's answer worthless.
 concurrency:
@@ -140,10 +144,12 @@ jobs:
           cache: true
 
       # The two packages share a version, and the extended one needs the base at that version
-      # before it is on pub.dev. The override is git-ignored, so the job writes its own.
+      # before it is on pub.dev. So does its example, which `flutter pub get` resolves here too.
+      # The overrides are git-ignored, so the job writes its own.
       - name: Resolve dependencies
         run: |
           printf 'dependency_overrides:\n  tracive_sdk:\n    path: ..\n' > pubspec_overrides.yaml
+          printf 'dependency_overrides:\n  tracive_sdk:\n    path: ../..\n' > example/pubspec_overrides.yaml
           flutter pub get
 
       - name: Check formatting

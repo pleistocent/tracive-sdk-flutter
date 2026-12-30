@@ -1,0 +1,225 @@
+name: Release
+
+# ---------------------------------------------------------------------------------------------
+# Checks that a version of tracive_sdk and tracive_sdk_extended can be released. It never publishes:
+#
+# - Automated (the repository variable PUB_AUTOMATED_PUBLISHING is `true`): the tag push starts
+#   publish.yml. A tag pushed with GITHUB_TOKEN starts no workflow, so this pushes the tag only when
+#   a RELEASE_PAT secret exists, and otherwise prints the commands.
+# - Manual (the variable is unset): the summary prints doc/RELEASING.md's manual steps.
+#
+# doc/RELEASING.md has the whole procedure.
+# ---------------------------------------------------------------------------------------------
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 0.5.0 — no "v" prefix'
+        required: true
+        type: string
+      dry_run:
+        description: 'Run every check, but create no tag'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # A published pub.dev version cannot be replaced, so two runs of the same version must never
+  # overlap. Keyed on the version rather than the ref.
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  # Releasing is limited to admin and maintain. `workflow_dispatch` already requires write access,
+  # so what this adds is the difference between "anyone who can push" and "someone who owns this
+  # package" — and for an SDK that ships into partner apps those are not the same set.
+  #
+  # A GitHub environment with required reviewers would say this natively, and is worth setting up now
+  # that the repository is public. Until then the rule is a job, and it is the first one.
+  #
+  # It fails closed. GITHUB_TOKEN can read this endpoint with the `contents: read` and
+  # `metadata: read` it already has — checked on a runner rather than assumed — so an API error
+  # here stops the release instead of waving it through.
+  authorize:
+    name: Authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: A release is cut from main
+        if: ${{ !inputs.dry_run }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Dispatched on $GITHUB_REF — a release is cut from main; only a dry run may use another branch"
+            exit 1
+          fi
+
+      - name: Only a maintainer may cut a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.triggering_actor }}
+          REPO: ${{ github.repository }}
+        run: |
+          role="$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq '.role_name')"
+          case "$role" in
+            admin|maintain)
+              echo "$ACTOR is '$role' on $REPO"
+              ;;
+            *)
+              echo "::error::$ACTOR is '$role' on $REPO — cutting a release is limited to admin and maintain"
+              exit 1
+              ;;
+          esac
+
+  preflight:
+    name: Preflight
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Tags, so the "already released" check below can see them. Set explicitly rather than
+          # left to fall out of fetch-depth: without it the check silently passes on every run.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Both packages and the native artifacts agree on the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          VERSION="${INPUT_VERSION#v}"
+          tool/check-release.sh "$VERSION" "$RUNNER_TEMP/notes.md"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: This version has not been released already
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists. Bump the version, or finish that release: see doc/RELEASING.md"
+            exit 1
+          fi
+          # A pub.dev version can be retracted but never replaced.
+          for package in tracive_sdk tracive_sdk_extended; do
+            rc=0
+            tool/pub-has.sh "$package" "$VERSION" || rc=$?
+            case "$rc" in
+              1) ;;
+              0) echo "::error::$package $VERSION is already on pub.dev and cannot be replaced"; exit 1 ;;
+              *) echo "::error::Could not tell whether $package $VERSION is on pub.dev. Try again"; exit 1 ;;
+            esac
+          done
+
+  # The same gates CI runs.
+  verify:
+    name: Verify
+    needs: preflight
+    uses: ./.github/workflows/ci.yml
+
+  # The tests say nothing about whether the packages can be published. Checked here because in
+  # publish.yml the tag is public already.
+  package-check:
+    name: Package dry run
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          # The version ci.yml pins.
+          flutter-version: 3.29.3
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter pub publish --dry-run
+
+      # tracive_sdk at this version is not on pub.dev yet, hence the overrides. They are git-ignored,
+      # so they stay out of the archive. GIT_CEILING_DIRECTORIES: see publish.yml.
+      - name: Dry run of tracive_sdk_extended
+        working-directory: extended
+        run: |
+          printf 'dependency_overrides:\n  tracive_sdk:\n    path: ..\n' > pubspec_overrides.yaml
+          printf 'dependency_overrides:\n  tracive_sdk:\n    path: ../..\n' > example/pubspec_overrides.yaml
+          flutter pub get
+          GIT_CEILING_DIRECTORIES="$GITHUB_WORKSPACE" flutter pub publish --dry-run
+
+  tag:
+    name: Tag, or say how to
+    needs: [preflight, verify, package-check]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      AUTOMATED: ${{ vars.PUB_AUTOMATED_PUBLISHING == 'true' }}
+      HAVE_PAT: ${{ secrets.RELEASE_PAT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit the gates ran on, not whatever main has become since.
+          ref: ${{ github.sha }}
+          token: ${{ secrets.RELEASE_PAT || github.token }}
+
+      - name: Push the tag
+        if: ${{ env.AUTOMATED == 'true' && env.HAVE_PAT == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" -m "tracive_sdk and tracive_sdk_extended $VERSION" "$GITHUB_SHA"
+          git push origin "v$VERSION"
+          {
+            echo "### Tagged v$VERSION"
+            echo ""
+            echo "**Publish** is running now. It publishes both packages and creates the GitHub release."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Say how to tag
+        if: ${{ env.AUTOMATED == 'true' && env.HAVE_PAT != 'true' }}
+        run: |
+          {
+            echo "### v$VERSION is ready to tag"
+            echo ""
+            echo "Every gate passed. Push the tag yourself; that starts **Publish**, which does the rest."
+            echo ""
+            echo '```bash'
+            echo "git fetch origin"
+            echo "git tag -a v$VERSION -m 'tracive_sdk and tracive_sdk_extended $VERSION' $GITHUB_SHA"
+            echo "git push origin v$VERSION"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Say how to release by hand
+        if: ${{ env.AUTOMATED != 'true' }}
+        run: |
+          {
+            echo "### $VERSION is ready to release by hand"
+            echo ""
+            echo "Every gate passed. Nothing was tagged or published: \`PUB_AUTOMATED_PUBLISHING\` is not \`true\`, so a tag push publishes nothing either."
+            echo ""
+            echo "Start with \`git fetch origin && git checkout $GITHUB_SHA\`, the commit the gates ran on."
+            echo ""
+            sed -n '/^## Release by hand/,/^## Set up/p' doc/RELEASING.md | sed -e '1d;$d' -e "s/X\.Y\.Z/$VERSION/g"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dry-run-summary:
+    name: Dry run
+    needs: [preflight, verify, package-check]
+    if: ${{ inputs.dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          {
+            echo "### Dry run of $VERSION"
+            echo ""
+            echo "Every gate passed, and both packages pass \`pub publish --dry-run\`. Nothing was tagged."
+          } >> "$GITHUB_STEP_SUMMARY"
