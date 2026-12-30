@@ -1,138 +1,113 @@
-# Releasing the Flutter SDK
+# Releasing the Flutter packages
 
-A **maintainer** of this repository — `admin` or `maintain`, see [Who can release](#who-can-release)
-— can cut a release. It takes two workflows rather than one, and that is forced by pub.dev rather
-than chosen; [Why this is two workflows](#why-this-is-two-workflows) explains it.
+`tracive_sdk` and `tracive_sdk_extended` (in `extended/`) share one version and one `vX.Y.Z` tag. A
+maintainer of this repository, `admin` or `maintain`, can release them.
 
-Two things have to be set up before the first automated release, and neither is done yet. Read
-[Before the first release](#before-the-first-release).
+`tracive_sdk_extended` pulls an Android library from the Kotlin SDK and an XCFramework from the Swift
+SDK, both at its own version. So the order for a version is **Kotlin, Swift, then this repository**.
 
-## Cut a release
+## 1. Prepare the release commit
 
-1. **Move the entries out of `## [Unreleased]`** in `CHANGELOG.md` into a `## [0.1.1] — 2026-09-09`
-   section, bump `version` in `pubspec.yaml` to match, and merge that to `main`.
-2. **Actions → Release → Run workflow**, with `version` = `0.1.1` (no `v` prefix).
+- `version:` in `pubspec.yaml` and `extended/pubspec.yaml`.
+- `tracive_sdk: ^X.Y.Z` in `extended/pubspec.yaml` and `extended/example/pubspec.yaml`.
+- `CHANGELOG.md`: move the entries out of `## [Unreleased]` into `## [X.Y.Z] — YYYY-MM-DD`, and add
+  the link at the bottom.
+- `extended/CHANGELOG.md`: a plain `## X.Y.Z` heading. A package with no changes still gets an entry
+  saying the version moved with the other one.
+- `extended/ios/TraciveReportCore.sha256`: the SHA-256 of the Swift release's
+  `TraciveReportCore.xcframework.zip`.
+- `extended/tool/sync-swift-sources.sh --check`, with the Swift SDK checked out beside this
+  repository at its release commit. No workflow runs it.
+
+`tool/check-release.sh X.Y.Z` checks all of that except the last line, and that the Kotlin and Swift
+artifacts are out. The workflows run it too.
+
+## 2. Run the Release workflow
+
+**Actions → Release → Run workflow**, with `version` = `X.Y.Z`. `dry_run` runs every check and stops.
 
 | Stage | What it does |
 | --- | --- |
 | `authorize` | The dispatcher is `admin` or `maintain` |
-| `preflight` | Version format, `pubspec.yaml` agreement, changelog section, not already released |
-| `verify` | The full `ci.yml` gate set — fixtures, hygiene, `dart format`, `flutter analyze`, tests, the example app |
-| `package-check` | `flutter pub publish --dry-run` — whether the package can be published at all, which the tests say nothing about |
-| `tag` | Creates tag `v0.1.1` on the dispatched commit |
+| `preflight` | `tool/check-release.sh`, and no tag or pub.dev version exists yet for either package |
+| `verify` | The full `ci.yml` gate set |
+| `package-check` | `flutter pub publish --dry-run` for both packages |
+| `tag` | Depends on the setup, see below |
 
-3. **The tag push is what publishes.** What happens next depends on whether `RELEASE_PAT` is set:
+| `PUB_AUTOMATED_PUBLISHING` | `RELEASE_PAT` | What `tag` does |
+| --- | --- | --- |
+| not `true` | either | Nothing is tagged. The summary prints [Release by hand](#release-by-hand) |
+| `true` | absent | Prints the commands to push the tag. That push starts **Publish** |
+| `true` | present | Pushes the tag, which starts **Publish** |
 
-   - **With it** — the workflow pushes the tag, **Publish** fires, and pub.dev and the GitHub
-     release follow. One dispatch, nothing else to do.
-   - **Without it** — the workflow stops and prints the two commands to push the tag yourself. Run
-     them; that push triggers **Publish**. Two steps instead of one, and no long-lived credential.
+**Publish** releases `tracive_sdk`, waits until pub.dev serves it, releases `tracive_sdk_extended`,
+then creates the GitHub release.
 
-**Rehearse with `dry_run`** — every gate including the publish dry-run, no tag.
+## Release by hand
 
-## Why this is two workflows
-
-Not a style choice. Two GitHub and pub.dev rules meet here and between them they rule out doing it
-in one:
-
-1. **pub.dev accepts an automated publish only from a run triggered by a tag push** matching the
-   pattern configured on the package. The OIDC token carries the ref, and a run started any other
-   way is rejected. `workflow_dispatch` is not accepted — [dart-lang/pub-dev#7177](https://github.com/dart-lang/pub-dev/issues/7177)
-   asks for it and is still open. So a dispatch-triggered workflow cannot publish, however it is
-   written.
-2. **GitHub does not start workflow runs from `GITHUB_TOKEN` events.** A tag pushed by a workflow
-   using the default token triggers nothing, so it cannot hand over to a tag-triggered workflow
-   either.
-
-Together: a fully automated release needs a token that is not `GITHUB_TOKEN` to push the tag. That
-is what `RELEASE_PAT` is for, and it is optional because a maintainer pushing the tag from a laptop
-does the same job with no stored credential.
-
-`release.yml` decides a tag deserves to exist. `publish.yml` is what happens once one does.
-
-## Before the first release
-
-### 1. Publish `0.1.0` by hand
-
-`tracive_sdk` is not on pub.dev. Automated publishing can only be configured for a package that
-already exists — pub.dev's own words: *"you can only automate publishing of existing packages. To
-create a new package, you must publish the first version using `dart pub publish`."* So the first
-version goes out from a laptop:
+This is the procedure until automated publishing is set up. Use the pinned Flutter, 3.29.3, and a
+clean checkout of the release commit.
 
 ```bash
+# 1. Tag
+V=X.Y.Z
+tool/check-release.sh $V && test -z "$(git status --porcelain)" &&
+  git tag -a v$V -m "tracive_sdk and tracive_sdk_extended $V" && git push origin v$V
+
+# 2. tracive_sdk. Answer y.
 flutter pub publish
+tool/pub-has.sh tracive_sdk $V 900
+
+# 3. tracive_sdk_extended, only after the line above says pub.dev serves tracive_sdk. Answer y.
+cd extended
+rm -rf ios/Frameworks pubspec_overrides.yaml example/pubspec_overrides.yaml
+flutter pub get
+GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" flutter pub publish
+cd ..
+
+# 4. The GitHub release
+tool/pub-has.sh tracive_sdk_extended $V 900
+tool/check-release.sh $V /tmp/notes.md
+gh release create v$V --title $V --notes-file /tmp/notes.md --verify-tag
 ```
 
-### 2. Turn on automated publishing
+`GIT_CEILING_DIRECTORIES` is needed because the root `.pubignore` lists `/extended/`: without it pub
+stops with "The pubspec is hidden". It also turns off pub's check for uncommitted changes, which is
+why step 1 checks for a clean tree. `ios/Frameworks` holds a downloaded XCFramework of about 18 MB
+that must not ship.
 
-pub.dev → the package → **Admin** → enable publishing from GitHub Actions, with:
+## Set up automated publishing
 
-| Field | Value |
-| --- | --- |
-| Repository | `pleistocent/tracive-sdk-flutter` |
-| Tag pattern | `v{{version}}` |
+In this order:
 
-The pattern has to match the trigger in `publish.yml` (`v[0-9]+.[0-9]+.[0-9]+`). If they disagree,
-publishing fails at the very end with an OIDC error that does not mention tags.
+1. **pub.dev, once per package**: `tracive_sdk` and `tracive_sdk_extended` → **Admin** → **Automated
+   publishing** → enable publishing from GitHub Actions, with repository
+   `pleistocent/tracive-sdk-flutter`, tag pattern `v{{version}}` and `push` events. pub.dev's guide
+   suggests a pattern per package; the same one on both is what lets one tag release both.
+2. **GitHub**: the repository variable `PUB_AUTOMATED_PUBLISHING` = `true`. From then on every
+   `vX.Y.Z` tag push publishes, so stop publishing by hand.
+3. **Optional**: a `RELEASE_PAT` secret, a fine-grained token with **Contents: read and write** on
+   this repository only. A tag pushed with `GITHUB_TOKEN` starts no workflow, so without it a
+   maintainer pushes the tag.
 
-Note that this needs the repository to be reachable from pub.dev's settings page — worth checking
-early, because this repository is **private**.
+No pub.dev credential is stored. Publishing uses the OIDC token GitHub mints for the run, which
+pub.dev accepts only for the configured repository and a tag matching the version.
 
-### 3. Optional: `RELEASE_PAT`
-
-A fine-grained personal access token with **Contents: read and write** on this repository, stored as
-the `RELEASE_PAT` secret. Its only job is to push the tag as a person rather than as
-`github-actions[bot]`, so that the push triggers `publish.yml`.
-
-It is genuinely optional, and skipping it is a defensible choice: a long-lived token with write
-access is a real thing to hold, and the alternative costs one `git push`.
-
-There is **no pub.dev token anywhere**, with or without the PAT. Publishing authenticates with the
-OIDC token GitHub mints for the run.
-
-## Who can release
-
-The `authorize` job runs first in `release.yml`, and `guard` does the same in `publish.yml`: both
-fail unless the person who triggered the run is `admin` or `maintain` on this repository. The check
-is in both because `publish.yml` can also be reached by pushing a tag directly, which needs only
-write access — a rule on the dispatch path alone would be a rule on the polite path only.
-
-The native way to express this would be a GitHub
-[environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
-with required reviewers, which would also give an approve button. It is not available: environments
-on a **private** repository need GitHub Pro or Team, and the `pleistocent` organisation is on Free.
-If the plan changes, an environment is the better mechanism — it is enforced by GitHub rather than
-by a step, and it survives someone editing the workflow.
-
-## What the workflows will refuse to do
-
-- **Release a version that is not `x.y.z`**, or one where `pubspec.yaml` disagrees. pub.dev checks
-  this too, but only after the tag is public.
-- **Release a version with no changelog section.** pub.dev renders `CHANGELOG.md` on the package
-  page and scores the package partly on it.
-- **Release a version that already has a tag, or is already on pub.dev.** A version can be
-  retracted but not replaced, and a retracted version stays resolvable for anyone who pinned it.
-- **Publish a package that fails `pub publish --dry-run`** — checked before the tag exists, not
-  after.
+A `v*` tag ruleset limited to maintainers is worth adding: the workflow's own maintainer check can be
+edited in the commit that gets tagged.
 
 ## When something goes half-wrong
 
-**The gates failed.** Nothing was tagged. Fix and dispatch again with the same version.
+**A gate failed in Release.** Nothing was tagged. Fix it and run it again with the same version.
 
-**The tag exists but `publish.yml` never ran.** Almost always the `GITHUB_TOKEN` rule above: the tag
-was pushed by the workflow without a `RELEASE_PAT`. Delete it and push it again as yourself:
+**Publish stopped partway.** Open the run and choose **Re-run all jobs**. It skips whatever is on
+pub.dev already and finishes the rest. Do this rather than re-pushing the tag. If it still fails, or
+there is no run, finish by hand from the first step that is missing: step 3 when only `tracive_sdk`
+is out, step 4 when both are. `tool/pub-has.sh <package> X.Y.Z` says which are out.
 
-```bash
-git push --delete origin v0.1.1
-git push origin v0.1.1
-```
+**The fix needs a new commit.** When neither package is out, delete the tag
+(`git push --delete origin vX.Y.Z`), commit, and start again with the same version. When
+`tracive_sdk` is out, never move the tag: release the next patch version of both.
 
-**pub.dev rejected the publish.** The tag is public but nothing was published. Fix, then delete and
-re-push the tag — the version number is still free, because pub.dev only reserves it on a
-successful publish.
-
-**pub.dev succeeded but the GitHub release did not.** The package is out, which is the half that
-matters. `gh release create v0.1.1 --title v0.1.1 --notes-file <the changelog section> --verify-tag`.
-
-**A broken version reached pub.dev.** `dart pub retract tracive_sdk 0.1.1` within 7 days stops new
-resolutions picking it up; it does not remove it. Then ship a patch.
+**A broken version reached pub.dev.** Retract it within 7 days, on the package's Admin tab. That stops
+new resolutions from picking it; it does not remove it. Then ship a patch.
