@@ -28,7 +28,7 @@ artifacts are out. The workflows run it too.
 
 | Stage | What it does |
 | --- | --- |
-| `authorize` | The dispatcher is `admin` or `maintain` |
+| `authorize` | The dispatcher is `admin` or `maintain`, and a real release runs from `main` |
 | `preflight` | `tool/check-release.sh`, and no tag or pub.dev version exists yet for either package |
 | `verify` | The full `ci.yml` gate set |
 | `package-check` | `flutter pub publish --dry-run` for both packages |
